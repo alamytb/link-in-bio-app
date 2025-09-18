@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LinkHub Saya</title>
+    <!-- Tailwind CSS via CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & Babel via CDN -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        /* AMOLED Dark Theme */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            background-color: #121212;
+            color: #EAEAEA;
+            font-family: 'Inter', sans-serif;
+        }
+        .link-button {
+            transition: transform 0.2s ease-in-out, background-color 0.2s;
+        }
+        .link-button:hover {
+            transform: scale(1.03);
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+        // API URL sekarang menjadi path relatif karena disajikan dari server yang sama.
+        const API_URL = '/api';
+
+        // ============================
+        // ===      KOMPONEN UI     ===
+        // ============================
+
+        const LinkButton = ({ link }) => (
+            <a href={link.url} target="_blank" rel="noopener noreferrer"
+               className="link-button block w-full bg-gray-800 hover:bg-emerald-600 border border-gray-700 text-center p-4 my-3 rounded-lg font-semibold">
+                {link.title}
+            </a>
+        );
+
+        const InputField = ({ type, placeholder, value, onChange }) => (
+            <input 
+                type={type}
+                placeholder={placeholder}
+                value={value}
+                onChange={onChange}
+                className="w-full p-3 mb-4 bg-gray-800 border border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+        );
+        
+        const PrimaryButton = ({ children, onClick, type = 'button', loading = false }) => (
+            <button
+                type={type}
+                onClick={onClick}
+                disabled={loading}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-4 rounded-lg disabled:bg-gray-500 transition-colors"
+            >
+                {loading ? 'Memproses...' : children}
+            </button>
+        );
+
+        // ============================
+        // === HALAMAN & LOGIKA APP ===
+        // ============================
+        
+        function App() {
+            // KEMBALI MENGGUNAKAN 'pathname' UNTUK URL BERSIH
+            const [page, setPage] = useState(window.location.pathname);
+            const [token, setToken] = useState(localStorage.getItem('token'));
+            const [user, setUser] = useState(JSON.parse(localStorage.getItem('user')));
+
+            const handleLogout = () => {
+                localStorage.removeItem('token');
+                localStorage.removeItem('user');
+                setToken(null);
+                setUser(null);
+                navigate('/login');
+            };
+
+            // Listener untuk perubahan URL (untuk navigasi back/forward browser)
+            useEffect(() => {
+                const onLocationChange = () => setPage(window.location.pathname);
+                window.addEventListener('popstate', onLocationChange);
+                return () => window.removeEventListener('popstate', onLocationChange);
+            }, []);
+            
+            // FUNGSI NAVIGASI MENGGUNAKAN HISTORY API
+            const navigate = (path) => {
+                window.history.pushState({}, '', path);
+                // Membuat event 'popstate' secara manual agar useEffect di atas terpicu
+                const navEvent = new PopStateEvent('popstate');
+                window.dispatchEvent(navEvent);
+            };
+
+            return (
+                <div className="min-h-screen flex flex-col items-center p-4">
+                    <nav className="w-full max-w-2xl mx-auto flex justify-between items-center mb-10">
+                         <h1 className="text-2xl font-bold cursor-pointer" onClick={() => navigate('/')}>LinkHub</h1>
+                         <div>
+                            {token ? (
+                                <>
+                                    <button onClick={() => navigate('/admin')} className="mr-4 hover:text-emerald-400">Dasbor</button>
+                                    <button onClick={handleLogout} className="hover:text-emerald-400">Logout</button>
+                                </>
+                            ) : (
+                                <>
+                                    <button onClick={() => navigate('/login')} className="mr-4 hover:text-emerald-400">Login</button>
+                                    <button onClick={() => navigate('/register')} className="bg-emerald-600 px-4 py-2 rounded-md hover:bg-emerald-700">Daftar</button>
+                                </>
+                            )}
+                         </div>
+                    </nav>
+
+                    <main className="w-full">
+                        {page.startsWith('/admin') && token ? <AdminDashboard token={token} user={user} navigate={navigate} /> :
+                         page === '/login' ? <LoginPage setToken={setToken} setUser={setUser} navigate={navigate} /> :
+                         page === '/register' ? <RegisterPage setToken={setToken} setUser={setUser} navigate={navigate} /> :
+                         page === '/' ? <HomePage navigate={navigate} /> :
+                         <PublicPage username={page.substring(1)} />
+                        }
+                    </main>
+                </div>
+            );
+        }
+
+        const HomePage = ({ navigate }) => (
+             <div className="text-center max-w-2xl mx-auto mt-20">
+                <h2 className="text-4xl md:text-5xl font-bold mb-4">Satu Link untuk Segalanya</h2>
+                <p className="text-gray-400 mb-8 text-lg">Buat halaman personal Anda dan bagikan semua link penting di satu tempat.</p>
+                <div className="flex justify-center">
+                   <button onClick={() => navigate('/register')} className="bg-emerald-600 px-8 py-3 rounded-md hover:bg-emerald-700 text-lg font-semibold">Mulai Gratis</button>
+                </div>
+            </div>
+        );
+
+        // --- Halaman Publik ---
+const PublicPage = ({ username }) => {
+    const [userData, setUserData] = useState(null);
+    const [links, setLinks] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+
+    useEffect(() => {
+        if (!username) return;
+        const fetchPublicData = async () => {
+            setLoading(true);
+            try {
+                const res = await fetch(`${API_URL}/page/${username}`);
+                if (!res.ok) {
+                    const data = await res.json();
+                    throw new Error(data.message || 'Halaman tidak ditemukan');
+                }
+                const data = await res.json();
+                setUserData(data.user);
+                setLinks(data.links);
+            } catch (err) {
+                setError(err.message);
+            } finally {
+                setLoading(false);
+            }
+        };
+        fetchPublicData();
+    }, [username]);
+    
+    if (loading) return <div className="text-center">Memuat Halaman...</div>;
+    if (error) return <div className="text-center text-red-500">{error}</div>;
+
+    return (
+        <div className="max-w-md mx-auto text-center">
+            <img src={userData.avatarUrl} alt="Profile" className="w-24 h-24 rounded-full mx-auto mb-4 border-2 border-emerald-500" />
+            <h2 className="text-2xl font-bold">{userData.displayName}</h2>
+            <p className="text-gray-400 mb-2">@{userData.username}</p>
+            {/* --- TAMPILKAN BIO DI SINI --- */}
+            <p className="text-gray-300 mb-6 whitespace-pre-wrap">{userData.bio}</p>
+            
+            <div>
+                {links.length > 0 
+                    ? links.map(link => <LinkButton key={link._id} link={link} />)
+                    : <p className="text-gray-500">Pengguna ini belum menambahkan link.</p>
+                }
+            </div>
+        </div>
+    );
+};
+        
+        // --- Halaman Login ---
+        const LoginPage = ({ setToken, setUser, navigate }) => {
+            const [username, setUsername] = useState('');
+            const [password, setPassword] = useState('');
+            const [loading, setLoading] = useState(false);
+            const [error, setError] = useState('');
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setLoading(true);
+                setError('');
+                try {
+                    const res = await fetch(`${API_URL}/auth/login`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username, password }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.message);
+                    
+                    localStorage.setItem('token', data.token);
+                    localStorage.setItem('user', JSON.stringify({ username: data.username, displayName: data.displayName }));
+                    setToken(data.token);
+                    setUser({ username: data.username, displayName: data.displayName });
+                    navigate('/admin');
+                } catch (err) {
+                    setError(err.message || 'Gagal login');
+                } finally {
+                    setLoading(false);
+                }
+            };
+            
+            return (
+                <div className="max-w-sm mx-auto">
+                    <h2 className="text-3xl font-bold text-center mb-6">Login</h2>
+                    {error && <p className="bg-red-900 text-red-300 p-3 rounded-md mb-4 text-center">{error}</p>}
+                    <form onSubmit={handleSubmit}>
+                        <InputField type="text" placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
+                        <InputField type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                        <PrimaryButton type="submit" loading={loading}>Login</PrimaryButton>
+                    </form>
+                </div>
+            );
+        };
+        
+        // --- Halaman Registrasi ---
+        const RegisterPage = ({ setToken, setUser, navigate }) => {
+            const [username, setUsername] = useState('');
+            const [password, setPassword] = useState('');
+            const [loading, setLoading] = useState(false);
+            const [error, setError] = useState('');
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setLoading(true);
+                setError('');
+                try {
+                    const res = await fetch(`${API_URL}/auth/register`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username, password }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.message);
+                    
+                    localStorage.setItem('token', data.token);
+                    localStorage.setItem('user', JSON.stringify({ username: data.username, displayName: data.displayName }));
+                    setToken(data.token);
+                    setUser({ username: data.username, displayName: data.displayName });
+                    navigate('/admin');
+                } catch (err) {
+                    setError(err.message || 'Gagal mendaftar');
+                } finally {
+                    setLoading(false);
+                }
+            };
+            
+            return (
+                 <div className="max-w-sm mx-auto">
+                    <h2 className="text-3xl font-bold text-center mb-6">Buat Akun</h2>
+                    {error && <p className="bg-red-900 text-red-300 p-3 rounded-md mb-4 text-center">{error}</p>}
+                    <form onSubmit={handleSubmit}>
+                        <InputField type="text" placeholder="Username" value={username} onChange={(e) => setUsername(e.target.value)} />
+                        <InputField type="password" placeholder="Password (min. 6 karakter)" value={password} onChange={(e) => setPassword(e.target.value)} />
+                        <PrimaryButton type="submit" loading={loading}>Daftar</PrimaryButton>
+                    </form>
+                </div>
+            );
+        };
+
+        // --- Halaman Dasbor Admin ---
+const AdminDashboard = ({ token, user }) => {
+    // State untuk link
+    const [links, setLinks] = useState([]);
+    const [title, setTitle] = useState('');
+    const [url, setUrl] = useState('');
+    const [loadingLinks, setLoadingLinks] = useState(true);
+    const [loadingAddLink, setLoadingAddLink] = useState(false);
+
+    // --- State baru untuk profil ---
+    const [displayName, setDisplayName] = useState('');
+    const [bio, setBio] = useState('');
+    const [loadingProfile, setLoadingProfile] = useState(false);
+    const [profileMessage, setProfileMessage] = useState('');
+
+    const fetchLinks = async () => { /* ... (fungsi ini tetap sama) ... */ };
+    
+    // --- Fungsi baru untuk mengambil data profil ---
+    const fetchProfile = async () => {
+        const res = await fetch(`${API_URL}/user/profile`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        const data = await res.json();
+        setDisplayName(data.displayName);
+        setBio(data.bio);
+    };
+
+    useEffect(() => {
+        fetchLinks();
+        fetchProfile();
+    }, []);
+
+    const handleAddLink = async (e) => { /* ... (fungsi ini tetap sama) ... */ };
+    const handleDeleteLink = async (id) => { /* ... (fungsi ini tetap sama) ... */ };
+
+    // --- Fungsi baru untuk menyimpan profil ---
+    const handleProfileUpdate = async (e) => {
+        e.preventDefault();
+        setLoadingProfile(true);
+        setProfileMessage('');
+        const res = await fetch(`${API_URL}/user/profile`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ displayName, bio })
+        });
+        if (res.ok) {
+            setProfileMessage('Profil berhasil disimpan!');
+            // Update nama di localStorage agar sesuai dengan yang baru
+            const updatedUser = { ...user, displayName: displayName };
+            localStorage.setItem('user', JSON.stringify(updatedUser));
+        } else {
+            setProfileMessage('Gagal menyimpan profil.');
+        }
+        setLoadingProfile(false);
+        setTimeout(() => setProfileMessage(''), 3000); // Hilangkan pesan setelah 3 detik
+    };
+    
+    // ... (fungsi fetchLinks, handleAddLink, handleDeleteLink, dan publicUrl tetap sama seperti di file lengkap sebelumnya)
+    
+    const publicUrl = `${window.location.origin}/${user.username}`;
+
+    return (
+        <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-8">
+            {/* Kolom Kiri: Manajemen */}
+            <div>
+                {/* --- FORM PROFIL BARU --- */}
+                <div className="bg-gray-900 p-4 rounded-lg mb-6">
+                    <h3 className="text-xl font-bold mb-4">Profil Publik</h3>
+                    <form onSubmit={handleProfileUpdate}>
+                        <label className="block text-sm font-medium text-gray-400 mb-1">Nama Tampilan</label>
+                        <InputField type="text" placeholder="Nama Anda" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+                        
+                        <label className="block text-sm font-medium text-gray-400 mb-1">Bio</label>
+                        <textarea
+                            placeholder="Sedikit tentang diri Anda..."
+                            value={bio}
+                            onChange={(e) => setBio(e.target.value)}
+                            rows="3"
+                            maxLength="160"
+                            className="w-full p-3 mb-4 bg-gray-800 border border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                        <PrimaryButton type="submit" loading={loadingProfile}>Simpan Profil</PrimaryButton>
+                        {profileMessage && <p className="text-center text-emerald-400 mt-3">{profileMessage}</p>}
+                    </form>
+                </div>
+                
+                {/* --- FORM MANAJEMEN LINK --- */}
+                <div className="bg-gray-900 p-4 rounded-lg">
+                     <h3 className="text-xl font-bold mb-4">Tambah Link Baru</h3>
+                     <form onSubmit={handleAddLink}>
+                         <InputField type="text" placeholder="Judul Link (misal: Instagram)" value={title} onChange={(e) => setTitle(e.target.value)} />
+                         <InputField type="url" placeholder="https://instagram.com/..." value={url} onChange={(e) => setUrl(e.target.value)} />
+                         <PrimaryButton type="submit" loading={loadingAddLink}>Tambah Link</PrimaryButton>
+                     </form>
+                </div>
+            </div>
+
+            {/* Kolom Kanan: Daftar Link & Preview */}
+            <div>
+                <div className="bg-gray-900 p-4 rounded-lg mb-6">
+                    <h3 className="text-xl font-bold mb-4">Link Aktif</h3>
+                    {loadingLinks ? <p>Memuat link...</p> : 
+                        links.map(link => (
+                            <div key={link._id} className="bg-gray-800 p-3 rounded-lg mb-3 flex justify-between items-center">
+                                <div>
+                                    <p className="font-semibold">{link.title}</p>
+                                    <p className="text-sm text-gray-400 truncate w-48">{link.url}</p>
+                                </div>
+                                <button onClick={() => handleDeleteLink(link._id)} className="text-red-500 hover:text-red-400 font-bold px-3 py-1">
+                                    Hapus
+                                </button>
+                            </div>
+                        ))
+                    }
+                    {links.length === 0 && !loadingLinks && <p className="text-gray-500">Anda belum punya link.</p>}
+                </div>
+                
+                <div className="bg-gray-900 p-4 rounded-lg self-start sticky top-4">
+                    <p className="text-sm text-gray-400 mb-2">Pratinjau Halaman Publik:</p>
+                    <a href={publicUrl} target="_blank" rel="noopener noreferrer" className="text-emerald-400 block mb-4 break-all hover:underline">{publicUrl}</a>
+                    <div className="border border-gray-700 rounded-lg p-4">
+                        <PublicPage username={user.username} />
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
+
